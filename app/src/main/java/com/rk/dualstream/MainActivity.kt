@@ -127,12 +127,13 @@ class MainActivity : AppCompatActivity() {
             tvStatus.text = "PiBOX UVC ready: ${uvcDevice.productName ?: uvcDevice.deviceName}"
         } else {
             tvStatus.text = "Requesting USB permission..."
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
+            val permIntent = Intent(actionUsbPermission).setPackage(packageName)
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_IMMUTABLE
             } else {
                 0
             }
-            val pi = PendingIntent.getBroadcast(this, 0, Intent(actionUsbPermission), flags)
+            val pi = PendingIntent.getBroadcast(this, 0, permIntent, flags)
             usbManager.requestPermission(uvcDevice, pi)
         }
     }
