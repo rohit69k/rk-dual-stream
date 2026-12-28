@@ -21,8 +21,10 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.pedro.common.ConnectChecker
+import com.pedro.library.generic.RtmpOnly
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), ConnectChecker {
 
     private lateinit var surfacePreview: SurfaceView
     private lateinit var tvStatus: TextView
@@ -32,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnGoLive: Button
     private lateinit var usbManager: UsbManager
 
+    private var rtmpOnly: RtmpOnly? = null
     private var usbReceiverRegistered = false
     private var isUsbReady = false
     private var isStreaming = false
@@ -57,7 +60,7 @@ class MainActivity : AppCompatActivity() {
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     currentDevice = null
                     isUsbReady = false
-                    stopLiveUi()
+                    stopStreamSafe()
                     tvStatus.text = "waiting for PiBOX UVC"
                     refreshGoLiveButton()
                 }
@@ -96,6 +99,8 @@ class MainActivity : AppCompatActivity() {
             btnGoLive = findViewById(R.id.btnGoLive)
             usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
 
+            rtmpOnly = RtmpOnly(this)
+
             btnStartService.setOnClickListener {
                 requestNeededPermissionsAndStart()
             }
@@ -111,7 +116,11 @@ class MainActivity : AppCompatActivity() {
             etStreamKey.addTextChangedListener(watcher)
 
             btnGoLive.setOnClickListener {
-                toggleSingleStreamPlaceholder()
+                if (!isStreaming) {
+                    startSingleRtmpStream()
+                } else {
+                    stopStreamSafe()
+                }
             }
 
             registerUsbReceiverSafe()
@@ -120,6 +129,93 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Toast.makeText(this, "Init error: ${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun startSingleRtmpStream() {
+        val baseUrl = etRtmpUrl.text.toString().trim().trimEnd('/')
+        val key = etStreamKey.text.toString().trim()
+        if (baseUrl.isEmpty() || key.isEmpty()) return
+
+        val endpoint = "$baseUrl/$key"
+        try {
+            val encoder = rtmpOnly ?: return
+            val audioReady = encoder.prepareAudio()
+            val videoReady = encoder.prepareVideo(1280, 720, 30, 2500 * 1024, 0, 2)
+            if (!audioReady || !videoReady) {
+                tvStatus.text = "Encoder prepare failed"
+                return
+            }
+            isStreaming = true
+            btnGoLive.text = "STOP STREAM"
+            tvStatus.text = "Connecting RTMP..."
+            encoder.startStream(endpoint)
+            refreshGoLiveButton()
+        } catch (e: Exception) {
+            stopLiveUi()
+            tvStatus.text = "RTMP error: ${e.message}"
+            refreshGoLiveButton()
+        }
+    }
+
+    private fun stopStreamSafe() {
+        try {
+            if (rtmpOnly?.isStreaming == true) {
+                rtmpOnly?.stopStream()
+            }
+        } catch (_: Exception) {
+        }
+        stopLiveUi()
+        tvStatus.text = if (isUsbReady && currentDevice != null) {
+            "PiBOX UVC ready: ${currentDevice?.deviceName}"
+        } else {
+            "waiting for PiBOX UVC"
+        }
+        refreshGoLiveButton()
+    }
+
+    override fun onConnectionStarted(url: String) {
+        runOnUiThread { tvStatus.text = "Connecting..." }
+    }
+
+    override fun onConnectionSuccess() {
+        runOnUiThread {
+            tvStatus.text = "LIVE (Single RTMP connected)"
+            Toast.makeText(this, "RTMP Connected", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onConnectionFailed(reason: String) {
+        runOnUiThread {
+            stopLiveUi()
+            tvStatus.text = "RTMP failed: $reason"
+            refreshGoLiveButton()
+        }
+    }
+
+    override fun onNewBitrate(bitrate: Long) {}
+
+    override fun onDisconnect() {
+        runOnUiThread {
+            stopLiveUi()
+            tvStatus.text = if (isUsbReady && currentDevice != null) {
+                "PiBOX UVC ready: ${currentDevice?.deviceName}"
+            } else {
+                "Disconnected"
+            }
+            refreshGoLiveButton()
+        }
+    }
+
+    override fun onAuthError() {
+        runOnUiThread {
+            stopLiveUi()
+            tvStatus.text = "RTMP auth error"
+            refreshGoLiveButton()
+        }
+    }
+
+    override fun onAuthSuccess() {
+        runOnUiThread { tvStatus.text = "RTMP auth OK" }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -131,6 +227,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopStreamSafe()
         if (usbReceiverRegistered) {
             try {
                 unregisterReceiver(usbReceiver)
@@ -234,27 +331,6 @@ class MainActivity : AppCompatActivity() {
         val hasUrl = etRtmpUrl.text.toString().trim().isNotEmpty()
         val hasKey = etStreamKey.text.toString().trim().isNotEmpty()
         btnGoLive.isEnabled = isStreaming || (isUsbReady && hasUrl && hasKey)
-    }
-
-    private fun toggleSingleStreamPlaceholder() {
-        if (!isStreaming) {
-            isStreaming = true
-            btnGoLive.text = "STOP STREAM"
-            tvStatus.text = "RTMP target saved (encoder next step)"
-            Toast.makeText(
-                this,
-                "Device ${currentDevice?.deviceName ?: "UVC"} verified. Next step: attach UVC/RTMP library.",
-                Toast.LENGTH_SHORT
-            ).show()
-        } else {
-            stopLiveUi()
-            tvStatus.text = if (isUsbReady && currentDevice != null) {
-                "PiBOX UVC ready: ${currentDevice?.deviceName}"
-            } else {
-                "waiting for PiBOX UVC"
-            }
-        }
-        refreshGoLiveButton()
     }
 
     private fun stopLiveUi() {
