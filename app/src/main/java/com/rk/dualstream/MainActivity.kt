@@ -11,7 +11,11 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.SurfaceView
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,9 +24,18 @@ import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var surfacePreview: SurfaceView
     private lateinit var tvStatus: TextView
+    private lateinit var btnStartService: Button
+    private lateinit var etRtmpUrl: EditText
+    private lateinit var etStreamKey: EditText
+    private lateinit var btnGoLive: Button
     private lateinit var usbManager: UsbManager
+
     private var usbReceiverRegistered = false
+    private var isUsbReady = false
+    private var isStreaming = false
+    private var currentDevice: UsbDevice? = null
 
     private val actionUsbPermission = "com.rk.dualstream.USB_PERMISSION"
 
@@ -42,7 +55,11 @@ class MainActivity : AppCompatActivity() {
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanAndRequestUsb()
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    currentDevice = null
+                    isUsbReady = false
+                    stopLiveUi()
                     tvStatus.text = "waiting for PiBOX UVC"
+                    refreshGoLiveButton()
                 }
                 actionUsbPermission -> {
                     val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -53,10 +70,15 @@ class MainActivity : AppCompatActivity() {
                     }
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     if (granted && device != null) {
-                        tvStatus.text = "PiBOX UVC ready: ${device.productName ?: device.deviceName}"
+                        currentDevice = device
+                        isUsbReady = true
+                        tvStatus.text = "PiBOX UVC ready: ${device.deviceName}"
                     } else {
+                        currentDevice = null
+                        isUsbReady = false
                         tvStatus.text = "USB permission denied"
                     }
+                    refreshGoLiveButton()
                 }
             }
         }
@@ -66,16 +88,35 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         try {
             setContentView(R.layout.activity_main)
+            surfacePreview = findViewById(R.id.surfacePreview)
             tvStatus = findViewById(R.id.tvStatus)
-            val btnStart = findViewById<Button>(R.id.btnStartService)
+            btnStartService = findViewById(R.id.btnStartService)
+            etRtmpUrl = findViewById(R.id.etRtmpUrl)
+            etStreamKey = findViewById(R.id.etStreamKey)
+            btnGoLive = findViewById(R.id.btnGoLive)
             usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
 
-            btnStart.setOnClickListener {
+            btnStartService.setOnClickListener {
                 requestNeededPermissionsAndStart()
+            }
+
+            val watcher = object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    refreshGoLiveButton()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            }
+            etRtmpUrl.addTextChangedListener(watcher)
+            etStreamKey.addTextChangedListener(watcher)
+
+            btnGoLive.setOnClickListener {
+                toggleSingleStreamPlaceholder()
             }
 
             registerUsbReceiverSafe()
             scanAndRequestUsb()
+            refreshGoLiveButton()
         } catch (e: Exception) {
             Toast.makeText(this, "Init error: ${e.message}", Toast.LENGTH_LONG).show()
         }
@@ -120,13 +161,22 @@ class MainActivity : AppCompatActivity() {
         val devices = usbManager.deviceList.values
         val uvcDevice = devices.firstOrNull { isLikelyUvc(it) } ?: devices.firstOrNull()
         if (uvcDevice == null) {
+            currentDevice = null
+            isUsbReady = false
             tvStatus.text = "waiting for PiBOX UVC"
+            refreshGoLiveButton()
             return
         }
         if (usbManager.hasPermission(uvcDevice)) {
-            tvStatus.text = "PiBOX UVC ready: ${uvcDevice.productName ?: uvcDevice.deviceName}"
+            currentDevice = uvcDevice
+            isUsbReady = true
+            tvStatus.text = "PiBOX UVC ready: ${uvcDevice.deviceName}"
+            refreshGoLiveButton()
         } else {
+            currentDevice = null
+            isUsbReady = false
             tvStatus.text = "Requesting USB permission..."
+            refreshGoLiveButton()
             val permIntent = Intent(actionUsbPermission).setPackage(packageName)
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 PendingIntent.FLAG_IMMUTABLE
@@ -172,7 +222,43 @@ class MainActivity : AppCompatActivity() {
         } else {
             startService(intent)
         }
-        tvStatus.text = "Service Started"
+        tvStatus.text = if (isUsbReady && currentDevice != null) {
+            "PiBOX UVC ready: ${currentDevice?.deviceName}"
+        } else {
+            "Service Started"
+        }
         scanAndRequestUsb()
+    }
+
+    private fun refreshGoLiveButton() {
+        val hasUrl = etRtmpUrl.text.toString().trim().isNotEmpty()
+        val hasKey = etStreamKey.text.toString().trim().isNotEmpty()
+        btnGoLive.isEnabled = isStreaming || (isUsbReady && hasUrl && hasKey)
+    }
+
+    private fun toggleSingleStreamPlaceholder() {
+        if (!isStreaming) {
+            isStreaming = true
+            btnGoLive.text = "STOP STREAM"
+            tvStatus.text = "RTMP target saved (encoder next step)"
+            Toast.makeText(
+                this,
+                "Device ${currentDevice?.deviceName ?: "UVC"} verified. Next step: attach UVC/RTMP library.",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            stopLiveUi()
+            tvStatus.text = if (isUsbReady && currentDevice != null) {
+                "PiBOX UVC ready: ${currentDevice?.deviceName}"
+            } else {
+                "waiting for PiBOX UVC"
+            }
+        }
+        refreshGoLiveButton()
+    }
+
+    private fun stopLiveUi() {
+        isStreaming = false
+        btnGoLive.text = "GO LIVE (SINGLE STREAM)"
     }
 }
