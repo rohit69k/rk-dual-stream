@@ -77,7 +77,8 @@ class MainActivity : AppCompatActivity() {
 
             try {
                 val camera = createUvcCameraSafe()
-                invokeByArity(camera, "open", ctrlBlock)
+                callMethod0(camera, "open")
+                callMethod1(camera, "open", ctrlBlock)
                 configurePreviewSizeSafe(camera)
                 uvcCamera = camera
                 if (surfaceReady) {
@@ -321,37 +322,54 @@ class MainActivity : AppCompatActivity() {
         val anyCtor = clazz.declaredConstructors.firstOrNull()
             ?: throw IllegalStateException("No UVCCamera constructor found")
         anyCtor.isAccessible = true
-        val args = anyCtor.parameterTypes.map { null }.toTypedArray()
+        val args = arrayOfNulls<Any>(anyCtor.parameterTypes.size)
         return anyCtor.newInstance(*args)
     }
 
-    private fun invokeByArity(target: Any, methodName: String, vararg args: Any?) {
-        val method = target.javaClass.methods.firstOrNull {
-            it.name == methodName && it.parameterCount == args.size
-        } ?: throw IllegalStateException("$methodName(${args.size}) not found")
-        if (args.isEmpty()) {
-            method.invoke(target)
-        } else {
-            method.invoke(target, *args)
-        }
+    private fun callMethod0(target: Any, methodName: String) {
+        val m = target.javaClass.methods.firstOrNull {
+            it.name == methodName && it.parameterCount == 0
+        } ?: return
+        m.invoke(target)
+    }
+
+    private fun callMethod1(target: Any, methodName: String, arg: Any) {
+        val m = target.javaClass.methods.firstOrNull {
+            it.name == methodName && it.parameterCount == 1
+        } ?: return
+        m.invoke(target, arg)
+    }
+
+    private fun callMethod2(target: Any, methodName: String, a: Int, b: Int) {
+        val m = target.javaClass.methods.firstOrNull {
+            it.name == methodName && it.parameterCount == 2
+        } ?: return
+        m.invoke(target, a, b)
+    }
+
+    private fun callMethod3(target: Any, methodName: String, a: Int, b: Int, c: Int) {
+        val m = target.javaClass.methods.firstOrNull {
+            it.name == methodName && it.parameterCount == 3
+        } ?: return
+        m.invoke(target, a, b, c)
     }
 
     private fun configurePreviewSizeSafe(camera: Any) {
-        val candidates = listOf(
+        val presets = listOf(
             Triple(1280, 720, 1),
             Triple(640, 480, 1),
             Triple(1280, 720, 0),
             Triple(640, 480, 0)
         )
-        for ((w, h, mode) in candidates) {
+        for ((w, h, mode) in presets) {
             try {
-                invokeByArity(camera, "setPreviewSize", w, h, mode)
+                callMethod3(camera, "setPreviewSize", w, h, mode)
                 return
             } catch (_: Throwable) {
             }
         }
         try {
-            invokeByArity(camera, "setPreviewSize", 640, 480)
+            callMethod2(camera, "setPreviewSize", 640, 480)
         } catch (_: Throwable) {
         }
     }
@@ -360,8 +378,8 @@ class MainActivity : AppCompatActivity() {
         val cam = uvcCamera ?: return
         if (!surface.isValid) return
         try {
-            invokeByArity(cam, "setPreviewDisplay", surface)
-            invokeByArity(cam, "startPreview")
+            callMethod1(cam, "setPreviewDisplay", surface)
+            callMethod0(cam, "startPreview")
             runOnUiThread {
                 tvStatus.text = "PiBOX UVC live: ${currentDevice?.deviceName ?: "connected"}"
             }
@@ -375,7 +393,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopCameraPreviewOnly() {
         val cam = uvcCamera ?: return
         try {
-            invokeByArity(cam, "stopPreview")
+            callMethod0(cam, "stopPreview")
         } catch (_: Throwable) {
         }
     }
@@ -384,11 +402,11 @@ class MainActivity : AppCompatActivity() {
         val cam = uvcCamera
         if (cam != null) {
             try {
-                invokeByArity(cam, "stopPreview")
+                callMethod0(cam, "stopPreview")
             } catch (_: Throwable) {
             }
             try {
-                invokeByArity(cam, "destroy")
+                callMethod0(cam, "destroy")
             } catch (_: Throwable) {
             }
         }
