@@ -33,7 +33,9 @@ android {
     packaging {
         jniLibs {
             pickFirsts += listOf(
-                "lib/**/libc++_shared.so"
+                "lib/**/libc++_shared.so",
+                "lib/**/libusb100.so",
+                "lib/**/libUVCCamera.so"
             )
         }
     }
@@ -44,4 +46,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("com.github.pedroSG94.RootEncoder:library:2.4.5")
+    implementation("com.herohan:UVCAndroid:1.0.13")
 }
