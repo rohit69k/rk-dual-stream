@@ -78,7 +78,7 @@ class MainActivity : AppCompatActivity() {
 
             try {
                 val camera = UVCCamera()
-                camera.open(ctrlBlock)
+                openCameraSafe(camera, ctrlBlock)
                 configurePreviewSizeSafe(camera)
                 uvcCamera = camera
                 if (surfaceReady) {
@@ -312,19 +312,37 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun openCameraSafe(camera: UVCCamera, ctrlBlock: USBMonitor.UsbControlBlock) {
+        val openMethod = camera.javaClass.methods.firstOrNull {
+            it.name == "open" && it.parameterCount == 1
+        } ?: throw IllegalStateException("UVCCamera.open(ctrlBlock) not found")
+        openMethod.invoke(camera, ctrlBlock)
+    }
+
     private fun configurePreviewSizeSafe(camera: UVCCamera) {
-        try {
-            camera.setPreviewSize(1280, 720, UVCCamera.FRAME_FORMAT_MJPEG)
-            return
-        } catch (_: Throwable) {
+        val candidates = listOf(
+            arrayOf(1280, 720, 1),
+            arrayOf(640, 480, 1),
+            arrayOf(1280, 720, 0),
+            arrayOf(640, 480, 0)
+        )
+        for (args in candidates) {
+            try {
+                val m = camera.javaClass.methods.firstOrNull {
+                    it.name == "setPreviewSize" && it.parameterCount == 3
+                }
+                if (m != null) {
+                    m.invoke(camera, args[0], args[1], args[2])
+                    return
+                }
+            } catch (_: Throwable) {
+            }
         }
         try {
-            camera.setPreviewSize(640, 480, UVCCamera.FRAME_FORMAT_MJPEG)
-            return
-        } catch (_: Throwable) {
-        }
-        try {
-            camera.setPreviewSize(640, 480)
+            val m2 = camera.javaClass.methods.firstOrNull {
+                it.name == "setPreviewSize" && it.parameterCount == 2
+            }
+            m2?.invoke(camera, 640, 480)
         } catch (_: Throwable) {
         }
     }
@@ -333,7 +351,10 @@ class MainActivity : AppCompatActivity() {
         val cam = uvcCamera ?: return
         if (!surface.isValid) return
         try {
-            cam.setPreviewDisplay(surface)
+            val setDisp = cam.javaClass.methods.firstOrNull {
+                it.name == "setPreviewDisplay" && it.parameterCount == 1
+            }
+            setDisp?.invoke(cam, surface)
             cam.startPreview()
             runOnUiThread {
                 tvStatus.text = "PiBOX UVC live: ${currentDevice?.deviceName ?: "connected"}"
