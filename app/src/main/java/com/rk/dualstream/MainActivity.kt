@@ -77,7 +77,7 @@ class MainActivity : AppCompatActivity() {
 
             try {
                 val camera = createUvcCameraSafe()
-                invokeByArity(camera, "open", arrayOf<Any?>(ctrlBlock))
+                invokeByArity(camera, "open", ctrlBlock)
                 configurePreviewSizeSafe(camera)
                 uvcCamera = camera
                 if (surfaceReady) {
@@ -325,7 +325,7 @@ class MainActivity : AppCompatActivity() {
         return anyCtor.newInstance(*args)
     }
 
-    private fun invokeByArity(target: Any, methodName: String, args: Array<Any?>) {
+    private fun invokeByArity(target: Any, methodName: String, vararg args: Any?) {
         val method = target.javaClass.methods.firstOrNull {
             it.name == methodName && it.parameterCount == args.size
         } ?: throw IllegalStateException("$methodName(${args.size}) not found")
@@ -338,20 +338,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun configurePreviewSizeSafe(camera: Any) {
         val candidates = listOf(
-            arrayOf<Any?>(1280, 720, 1),
-            arrayOf<Any?>(640, 480, 1),
-            arrayOf<Any?>(1280, 720, 0),
-            arrayOf<Any?>(640, 480, 0)
+            Triple(1280, 720, 1),
+            Triple(640, 480, 1),
+            Triple(1280, 720, 0),
+            Triple(640, 480, 0)
         )
-        for (args in candidates) {
+        for ((w, h, mode) in candidates) {
             try {
-                invokeByArity(camera, "setPreviewSize", args)
+                invokeByArity(camera, "setPreviewSize", w, h, mode)
                 return
             } catch (_: Throwable) {
             }
         }
         try {
-            invokeByArity(camera, "setPreviewSize", arrayOf<Any?>(640, 480))
+            invokeByArity(camera, "setPreviewSize", 640, 480)
         } catch (_: Throwable) {
         }
     }
@@ -360,8 +360,8 @@ class MainActivity : AppCompatActivity() {
         val cam = uvcCamera ?: return
         if (!surface.isValid) return
         try {
-            invokeByArity(cam, "setPreviewDisplay", arrayOf<Any?>(surface))
-            invokeByArity(cam, "startPreview", arrayOfNulls<Any>(0))
+            invokeByArity(cam, "setPreviewDisplay", surface)
+            invokeByArity(cam, "startPreview")
             runOnUiThread {
                 tvStatus.text = "PiBOX UVC live: ${currentDevice?.deviceName ?: "connected"}"
             }
@@ -375,7 +375,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopCameraPreviewOnly() {
         val cam = uvcCamera ?: return
         try {
-            invokeByArity(cam, "stopPreview", arrayOfNulls<Any>(0))
+            invokeByArity(cam, "stopPreview")
         } catch (_: Throwable) {
         }
     }
@@ -384,11 +384,11 @@ class MainActivity : AppCompatActivity() {
         val cam = uvcCamera
         if (cam != null) {
             try {
-                invokeByArity(cam, "stopPreview", arrayOfNulls<Any>(0))
+                invokeByArity(cam, "stopPreview")
             } catch (_: Throwable) {
             }
             try {
-                invokeByArity(cam, "destroy", arrayOfNulls<Any>(0))
+                invokeByArity(cam, "destroy")
             } catch (_: Throwable) {
             }
         }
