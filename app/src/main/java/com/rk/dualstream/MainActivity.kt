@@ -53,12 +53,18 @@ class MainActivity : AppCompatActivity() {
         override fun onAttach(device: UsbDevice?) {
             if (device != null && isLikelyUvc(device)) {
                 currentDevice = device
-                tvStatus.text = "PiBOX attached: ${device.deviceName}"
+                runOnUiThread {
+                    tvStatus.text = "PiBOX attached: ${device.deviceName}"
+                }
                 usbMonitor?.requestPermission(device)
             }
         }
 
-        override fun onDeviceOpen(device: UsbDevice?, ctrlBlock: USBMonitor.UsbControlBlock?, createNew: Boolean) {
+        override fun onDeviceOpen(
+            device: UsbDevice?,
+            ctrlBlock: USBMonitor.UsbControlBlock?,
+            createNew: Boolean
+        ) {
             if (ctrlBlock == null) return
             releaseCamera()
             currentCtrlBlock = ctrlBlock
@@ -73,11 +79,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val camera = UVCCamera()
                 camera.open(ctrlBlock)
-                try {
-                    camera.setPreviewSize(1280, 720, UVCCamera.DEFAULT_PREVIEW_MODE)
-                } catch (_: Throwable) {
-                    camera.setPreviewSize(640, 480, UVCCamera.DEFAULT_PREVIEW_MODE)
-                }
+                configurePreviewSizeSafe(camera)
                 uvcCamera = camera
                 if (surfaceReady) {
                     attachPreviewSurface(surfacePreview.holder.surface)
@@ -108,7 +110,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        override fun onDisconnect(device: UsbDevice?, ctrlBlock: USBMonitor.UsbControlBlock?) {
+        override fun onDeviceClose(
+            device: UsbDevice?,
+            ctrlBlock: USBMonitor.UsbControlBlock?
+        ) {
             releaseCamera()
             runOnUiThread {
                 isUsbReady = false
@@ -305,6 +310,23 @@ class MainActivity : AppCompatActivity() {
             usbReceiverRegistered = false
         }
         super.onDestroy()
+    }
+
+    private fun configurePreviewSizeSafe(camera: UVCCamera) {
+        try {
+            camera.setPreviewSize(1280, 720, UVCCamera.FRAME_FORMAT_MJPEG)
+            return
+        } catch (_: Throwable) {
+        }
+        try {
+            camera.setPreviewSize(640, 480, UVCCamera.FRAME_FORMAT_MJPEG)
+            return
+        } catch (_: Throwable) {
+        }
+        try {
+            camera.setPreviewSize(640, 480)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun attachPreviewSurface(surface: Surface) {
