@@ -29,6 +29,16 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    packaging {
+        jniLibs {
+            pickFirsts += listOf(
+                "lib/**/libc++_shared.so",
+                "lib/**/libUVCCamera.so",
+                "lib/**/libusb100.so"
+            )
+        }
+    }
 }
 
 dependencies {
@@ -36,4 +46,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("com.github.pedroSG94.RootEncoder:library:2.4.5")
+    implementation("com.github.jiangdongguo:AndroidUSBCamera:2.3.7")
 }
