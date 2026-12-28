@@ -23,6 +23,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.serenegiant.usb.USBMonitor
+import com.serenegiant.usb.UVCCamera
 
 class MainActivity : AppCompatActivity() {
 
@@ -40,24 +42,96 @@ class MainActivity : AppCompatActivity() {
     private var currentDevice: UsbDevice? = null
     private var permissionDialogOpen = false
     private var surfaceReady = false
-    private var uvcClient: Any? = null
+
+    private var usbMonitor: USBMonitor? = null
+    private var uvcCamera: UVCCamera? = null
+    private var currentCtrlBlock: USBMonitor.UsbControlBlock? = null
 
     private val actionUsbPermission = "com.rk.dualstream.USB_PERMISSION"
+
+    private val deviceConnectListener = object : USBMonitor.OnDeviceConnectListener {
+        override fun onAttach(device: UsbDevice?) {
+            if (device != null && isLikelyUvc(device)) {
+                currentDevice = device
+                tvStatus.text = "PiBOX attached: ${device.deviceName}"
+                usbMonitor?.requestPermission(device)
+            }
+        }
+
+        override fun onDeviceOpen(device: UsbDevice?, ctrlBlock: USBMonitor.UsbControlBlock?, createNew: Boolean) {
+            if (ctrlBlock == null) return
+            releaseCamera()
+            currentCtrlBlock = ctrlBlock
+            currentDevice = device
+            isUsbReady = true
+
+            runOnUiThread {
+                tvStatus.text = "Opening PiBOX UVC..."
+                refreshGoLiveButton()
+            }
+
+            try {
+                val camera = UVCCamera()
+                camera.open(ctrlBlock)
+                try {
+                    camera.setPreviewSize(1280, 720, UVCCamera.DEFAULT_PREVIEW_MODE)
+                } catch (_: Throwable) {
+                    camera.setPreviewSize(640, 480, UVCCamera.DEFAULT_PREVIEW_MODE)
+                }
+                uvcCamera = camera
+                if (surfaceReady) {
+                    attachPreviewSurface(surfacePreview.holder.surface)
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    tvStatus.text = "UVC open failed: ${e.message}"
+                }
+            }
+        }
+
+        override fun onCancel(device: UsbDevice?) {
+            runOnUiThread {
+                isUsbReady = false
+                tvStatus.text = "USB permission cancelled"
+                refreshGoLiveButton()
+            }
+        }
+
+        override fun onDetach(device: UsbDevice?) {
+            releaseCamera()
+            runOnUiThread {
+                currentDevice = null
+                isUsbReady = false
+                stopLiveUi()
+                tvStatus.text = "waiting for PiBOX UVC"
+                refreshGoLiveButton()
+            }
+        }
+
+        override fun onDisconnect(device: UsbDevice?, ctrlBlock: USBMonitor.UsbControlBlock?) {
+            releaseCamera()
+            runOnUiThread {
+                isUsbReady = false
+                tvStatus.text = "PiBOX disconnected"
+                refreshGoLiveButton()
+            }
+        }
+    }
 
     private val surfaceCallback = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
             surfaceReady = true
-            tryStartUvcPreview(holder.surface)
+            attachPreviewSurface(holder.surface)
         }
 
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             surfaceReady = true
-            tryStartUvcPreview(holder.surface)
+            attachPreviewSurface(holder.surface)
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
             surfaceReady = false
-            stopUvcPreviewSafe()
+            stopCameraPreviewOnly()
         }
     }
 
@@ -77,10 +151,10 @@ class MainActivity : AppCompatActivity() {
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanAndRequestUsb(allowPrompt = true)
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    releaseCamera()
                     currentDevice = null
                     isUsbReady = false
                     permissionDialogOpen = false
-                    stopUvcPreviewSafe()
                     stopLiveUi()
                     tvStatus.text = "waiting for PiBOX UVC"
                     refreshGoLiveButton()
@@ -101,9 +175,7 @@ class MainActivity : AppCompatActivity() {
                         currentDevice = device
                         isUsbReady = true
                         tvStatus.text = "PiBOX UVC ready: ${device.deviceName}"
-                        if (surfaceReady) {
-                            tryStartUvcPreview(surfacePreview.holder.surface)
-                        }
+                        usbMonitor?.requestPermission(device)
                     } else {
                         currentDevice = null
                         isUsbReady = false
@@ -128,6 +200,8 @@ class MainActivity : AppCompatActivity() {
             usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
 
             surfacePreview.holder.addCallback(surfaceCallback)
+
+            usbMonitor = USBMonitor(this, deviceConnectListener)
 
             btnStartService.setOnClickListener {
                 requestNeededPermissionsAndStart()
@@ -162,7 +236,7 @@ class MainActivity : AppCompatActivity() {
 
                     isStreaming = true
                     btnGoLive.text = "STOP STREAM"
-                    tvStatus.text = "Target ready (UVC decoder pending)"
+                    tvStatus.text = "Streaming started"
                     Toast.makeText(this, "Endpoint sent to service.", Toast.LENGTH_SHORT).show()
                 } else {
                     val intent = Intent(this, StreamService::class.java).apply {
@@ -172,7 +246,7 @@ class MainActivity : AppCompatActivity() {
 
                     stopLiveUi()
                     tvStatus.text = if (isUsbReady && currentDevice != null) {
-                        "PiBOX UVC ready: ${currentDevice?.deviceName}"
+                        "PiBOX UVC live: ${currentDevice?.deviceName}"
                     } else {
                         "waiting for PiBOX UVC"
                     }
@@ -181,6 +255,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             registerUsbReceiverSafe()
+            usbMonitor?.register()
             scanAndRequestUsb(allowPrompt = true)
             refreshGoLiveButton()
         } catch (e: Exception) {
@@ -188,19 +263,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        usbMonitor?.register()
+    }
+
+    override fun onStop() {
+        stopCameraPreviewOnly()
+        usbMonitor?.unregister()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (::usbManager.isInitialized) {
             scanAndRequestUsb(allowPrompt = false)
         }
-        if (isUsbReady && surfaceReady) {
-            tryStartUvcPreview(surfacePreview.holder.surface)
+        if (surfaceReady) {
+            attachPreviewSurface(surfacePreview.holder.surface)
         }
-    }
-
-    override fun onPause() {
-        stopUvcPreviewSafe()
-        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -212,7 +293,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        stopUvcPreviewSafe()
+        releaseCamera()
+        usbMonitor?.destroy()
+        usbMonitor = null
         surfacePreview.holder.removeCallback(surfaceCallback)
         if (usbReceiverRegistered) {
             try {
@@ -224,51 +307,44 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun tryStartUvcPreview(surface: Surface) {
-        val device = currentDevice ?: return
-        if (!isUsbReady || !surface.isValid) return
+    private fun attachPreviewSurface(surface: Surface) {
+        val cam = uvcCamera ?: return
+        if (!surface.isValid) return
         try {
-            if (uvcClient == null) {
-                val candidates = listOf(
-                    "com.herohan.uvcapp.CameraClient",
-                    "com.serenegiant.usb.UVCCamera"
-                )
-                for (name in candidates) {
-                    try {
-                        val clazz = Class.forName(name)
-                        uvcClient = clazz.getDeclaredConstructor().newInstance()
-                        break
-                    } catch (_: Throwable) {
-                    }
-                }
+            cam.setPreviewDisplay(surface)
+            cam.startPreview()
+            runOnUiThread {
+                tvStatus.text = "PiBOX UVC live: ${currentDevice?.deviceName ?: "connected"}"
             }
-            val client = uvcClient ?: return
-            for (methodName in listOf("setPreviewSurface", "setSurface", "startPreview")) {
-                try {
-                    val m = client.javaClass.methods.firstOrNull {
-                        it.name == methodName && it.parameterCount == 1
-                    }
-                    m?.invoke(client, surface)
-                } catch (_: Throwable) {
-                }
+        } catch (e: Throwable) {
+            runOnUiThread {
+                tvStatus.text = "Preview start failed: ${e.message}"
             }
-            tvStatus.text = "PiBOX UVC preview hook attached: ${device.deviceName}"
+        }
+    }
+
+    private fun stopCameraPreviewOnly() {
+        try {
+            uvcCamera?.stopPreview()
         } catch (_: Throwable) {
         }
     }
 
-    private fun stopUvcPreviewSafe() {
-        val client = uvcClient ?: return
-        for (methodName in listOf("stopPreview", "close", "release")) {
-            try {
-                val m = client.javaClass.methods.firstOrNull {
-                    it.name == methodName && it.parameterCount == 0
-                }
-                m?.invoke(client)
-            } catch (_: Throwable) {
-            }
+    private fun releaseCamera() {
+        try {
+            uvcCamera?.stopPreview()
+        } catch (_: Throwable) {
         }
-        uvcClient = null
+        try {
+            uvcCamera?.destroy()
+        } catch (_: Throwable) {
+        }
+        uvcCamera = null
+        try {
+            currentCtrlBlock?.close()
+        } catch (_: Throwable) {
+        }
+        currentCtrlBlock = null
     }
 
     private fun registerUsbReceiverSafe() {
@@ -307,9 +383,7 @@ class MainActivity : AppCompatActivity() {
             isUsbReady = true
             permissionDialogOpen = false
             tvStatus.text = "PiBOX UVC ready: ${uvcDevice.deviceName}"
-            if (surfaceReady) {
-                tryStartUvcPreview(surfacePreview.holder.surface)
-            }
+            usbMonitor?.requestPermission(uvcDevice)
             refreshGoLiveButton()
         } else if (allowPrompt && !permissionDialogOpen) {
             currentDevice = null
