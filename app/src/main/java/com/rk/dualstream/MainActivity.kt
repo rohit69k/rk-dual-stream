@@ -24,7 +24,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.serenegiant.usb.USBMonitor
-import com.serenegiant.usb.UVCCamera
 
 class MainActivity : AppCompatActivity() {
 
@@ -44,7 +43,7 @@ class MainActivity : AppCompatActivity() {
     private var surfaceReady = false
 
     private var usbMonitor: USBMonitor? = null
-    private var uvcCamera: UVCCamera? = null
+    private var uvcCamera: Any? = null
     private var currentCtrlBlock: USBMonitor.UsbControlBlock? = null
 
     private val actionUsbPermission = "com.rk.dualstream.USB_PERMISSION"
@@ -77,8 +76,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             try {
-                val camera = UVCCamera()
-                invokeNoDirectOverload(camera, "open", arrayOf(ctrlBlock))
+                val camera = createUvcCameraSafe()
+                invokeByArity(camera, "open", arrayOf(ctrlBlock))
                 configurePreviewSizeSafe(camera)
                 uvcCamera = camera
                 if (surfaceReady) {
@@ -312,14 +311,28 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun invokeNoDirectOverload(target: Any, methodName: String, args: Array<Any>) {
+    private fun createUvcCameraSafe(): Any {
+        val clazz = Class.forName("com.serenegiant.usb.UVCCamera")
+        val noArgCtor = clazz.declaredConstructors.firstOrNull { it.parameterCount == 0 }
+        if (noArgCtor != null) {
+            noArgCtor.isAccessible = true
+            return noArgCtor.newInstance()
+        }
+        val anyCtor = clazz.declaredConstructors.firstOrNull()
+            ?: throw IllegalStateException("No UVCCamera constructor found")
+        anyCtor.isAccessible = true
+        val args = anyCtor.parameterTypes.map { null }.toTypedArray()
+        return anyCtor.newInstance(*args)
+    }
+
+    private fun invokeByArity(target: Any, methodName: String, args: Array<Any>) {
         val method = target.javaClass.methods.firstOrNull {
             it.name == methodName && it.parameterCount == args.size
         } ?: throw IllegalStateException("$methodName(${args.size}) not found")
         method.invoke(target, *args)
     }
 
-    private fun configurePreviewSizeSafe(camera: UVCCamera) {
+    private fun configurePreviewSizeSafe(camera: Any) {
         val candidates = listOf(
             arrayOf<Any>(1280, 720, 1),
             arrayOf<Any>(640, 480, 1),
@@ -328,13 +341,13 @@ class MainActivity : AppCompatActivity() {
         )
         for (args in candidates) {
             try {
-                invokeNoDirectOverload(camera, "setPreviewSize", args)
+                invokeByArity(camera, "setPreviewSize", args)
                 return
             } catch (_: Throwable) {
             }
         }
         try {
-            invokeNoDirectOverload(camera, "setPreviewSize", arrayOf<Any>(640, 480))
+            invokeByArity(camera, "setPreviewSize", arrayOf<Any>(640, 480))
         } catch (_: Throwable) {
         }
     }
@@ -343,8 +356,8 @@ class MainActivity : AppCompatActivity() {
         val cam = uvcCamera ?: return
         if (!surface.isValid) return
         try {
-            invokeNoDirectOverload(cam, "setPreviewDisplay", arrayOf<Any>(surface))
-            cam.startPreview()
+            invokeByArity(cam, "setPreviewDisplay", arrayOf<Any>(surface))
+            invokeByArity(cam, "startPreview", emptyArray())
             runOnUiThread {
                 tvStatus.text = "PiBOX UVC live: ${currentDevice?.deviceName ?: "connected"}"
             }
@@ -356,20 +369,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopCameraPreviewOnly() {
+        val cam = uvcCamera ?: return
         try {
-            uvcCamera?.stopPreview()
+            invokeByArity(cam, "stopPreview", emptyArray())
         } catch (_: Throwable) {
         }
     }
 
     private fun releaseCamera() {
-        try {
-            uvcCamera?.stopPreview()
-        } catch (_: Throwable) {
-        }
-        try {
-            uvcCamera?.destroy()
-        } catch (_: Throwable) {
+        val cam = uvcCamera
+        if (cam != null) {
+            try {
+                invokeByArity(cam, "stopPreview", emptyArray())
+            } catch (_: Throwable) {
+            }
+            try {
+                invokeByArity(cam, "destroy", emptyArray())
+            } catch (_: Throwable) {
+            }
         }
         uvcCamera = null
         try {
