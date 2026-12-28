@@ -123,8 +123,8 @@ class MainActivity : AppCompatActivity() {
                     if (baseUrl.isEmpty() || key.isEmpty()) return@setOnClickListener
                     isStreaming = true
                     btnGoLive.text = "STOP STREAM"
-                    tvStatus.text = "Target ready: $baseUrl/***"
-                    Toast.makeText(this, "RTMP saved. Next: wire RootEncoder class.", Toast.LENGTH_SHORT).show()
+                    tvStatus.text = "Target ready (UVC decoder pending)"
+                    Toast.makeText(this, "Endpoint saved.", Toast.LENGTH_SHORT).show()
                 } else {
                     stopLiveUi()
                     tvStatus.text = if (isUsbReady && currentDevice != null) {
