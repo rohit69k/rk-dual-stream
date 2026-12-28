@@ -77,7 +77,7 @@ class MainActivity : AppCompatActivity() {
 
             try {
                 val camera = createUvcCameraSafe()
-                invokeByArity(camera, "open", arrayOf(ctrlBlock))
+                invokeByArity(camera, "open", arrayOf<Any>(ctrlBlock))
                 configurePreviewSizeSafe(camera)
                 uvcCamera = camera
                 if (surfaceReady) {
@@ -357,7 +357,7 @@ class MainActivity : AppCompatActivity() {
         if (!surface.isValid) return
         try {
             invokeByArity(cam, "setPreviewDisplay", arrayOf<Any>(surface))
-            invokeByArity(cam, "startPreview", emptyArray())
+            invokeByArity(cam, "startPreview", emptyArray<Any>())
             runOnUiThread {
                 tvStatus.text = "PiBOX UVC live: ${currentDevice?.deviceName ?: "connected"}"
             }
@@ -371,7 +371,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopCameraPreviewOnly() {
         val cam = uvcCamera ?: return
         try {
-            invokeByArity(cam, "stopPreview", emptyArray())
+            invokeByArity(cam, "stopPreview", emptyArray<Any>())
         } catch (_: Throwable) {
         }
     }
@@ -380,11 +380,11 @@ class MainActivity : AppCompatActivity() {
         val cam = uvcCamera
         if (cam != null) {
             try {
-                invokeByArity(cam, "stopPreview", emptyArray())
+                invokeByArity(cam, "stopPreview", emptyArray<Any>())
             } catch (_: Throwable) {
             }
             try {
-                invokeByArity(cam, "destroy", emptyArray())
+                invokeByArity(cam, "destroy", emptyArray<Any>())
             } catch (_: Throwable) {
             }
         }
