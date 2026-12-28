@@ -121,11 +121,28 @@ class MainActivity : AppCompatActivity() {
                     val baseUrl = etRtmpUrl.text.toString().trim().trimEnd('/')
                     val key = etStreamKey.text.toString().trim()
                     if (baseUrl.isEmpty() || key.isEmpty()) return@setOnClickListener
+
+                    val intent = Intent(this, StreamService::class.java).apply {
+                        action = StreamService.ACTION_START_STREAM
+                        putExtra(StreamService.EXTRA_RTMP_URL, baseUrl)
+                        putExtra(StreamService.EXTRA_STREAM_KEY, key)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(intent)
+                    } else {
+                        startService(intent)
+                    }
+
                     isStreaming = true
                     btnGoLive.text = "STOP STREAM"
                     tvStatus.text = "Target ready (UVC decoder pending)"
-                    Toast.makeText(this, "Endpoint saved.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Endpoint sent to service.", Toast.LENGTH_SHORT).show()
                 } else {
+                    val intent = Intent(this, StreamService::class.java).apply {
+                        action = StreamService.ACTION_STOP_STREAM
+                    }
+                    startService(intent)
+
                     stopLiveUi()
                     tvStatus.text = if (isUsbReady && currentDevice != null) {
                         "PiBOX UVC ready: ${currentDevice?.deviceName}"
