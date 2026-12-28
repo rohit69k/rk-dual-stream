@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.Button
 import android.widget.EditText
@@ -37,8 +39,27 @@ class MainActivity : AppCompatActivity() {
     private var isStreaming = false
     private var currentDevice: UsbDevice? = null
     private var permissionDialogOpen = false
+    private var surfaceReady = false
+    private var uvcClient: Any? = null
 
     private val actionUsbPermission = "com.rk.dualstream.USB_PERMISSION"
+
+    private val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            surfaceReady = true
+            tryStartUvcPreview(holder.surface)
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            surfaceReady = true
+            tryStartUvcPreview(holder.surface)
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            surfaceReady = false
+            stopUvcPreviewSafe()
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -59,6 +80,7 @@ class MainActivity : AppCompatActivity() {
                     currentDevice = null
                     isUsbReady = false
                     permissionDialogOpen = false
+                    stopUvcPreviewSafe()
                     stopLiveUi()
                     tvStatus.text = "waiting for PiBOX UVC"
                     refreshGoLiveButton()
@@ -79,6 +101,9 @@ class MainActivity : AppCompatActivity() {
                         currentDevice = device
                         isUsbReady = true
                         tvStatus.text = "PiBOX UVC ready: ${device.deviceName}"
+                        if (surfaceReady) {
+                            tryStartUvcPreview(surfacePreview.holder.surface)
+                        }
                     } else {
                         currentDevice = null
                         isUsbReady = false
@@ -101,6 +126,8 @@ class MainActivity : AppCompatActivity() {
             etStreamKey = findViewById(R.id.etStreamKey)
             btnGoLive = findViewById(R.id.btnGoLive)
             usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+
+            surfacePreview.holder.addCallback(surfaceCallback)
 
             btnStartService.setOnClickListener {
                 requestNeededPermissionsAndStart()
@@ -166,6 +193,14 @@ class MainActivity : AppCompatActivity() {
         if (::usbManager.isInitialized) {
             scanAndRequestUsb(allowPrompt = false)
         }
+        if (isUsbReady && surfaceReady) {
+            tryStartUvcPreview(surfacePreview.holder.surface)
+        }
+    }
+
+    override fun onPause() {
+        stopUvcPreviewSafe()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -177,6 +212,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopUvcPreviewSafe()
+        surfacePreview.holder.removeCallback(surfaceCallback)
         if (usbReceiverRegistered) {
             try {
                 unregisterReceiver(usbReceiver)
@@ -185,6 +222,53 @@ class MainActivity : AppCompatActivity() {
             usbReceiverRegistered = false
         }
         super.onDestroy()
+    }
+
+    private fun tryStartUvcPreview(surface: Surface) {
+        val device = currentDevice ?: return
+        if (!isUsbReady || !surface.isValid) return
+        try {
+            if (uvcClient == null) {
+                val candidates = listOf(
+                    "com.herohan.uvcapp.CameraClient",
+                    "com.serenegiant.usb.UVCCamera"
+                )
+                for (name in candidates) {
+                    try {
+                        val clazz = Class.forName(name)
+                        uvcClient = clazz.getDeclaredConstructor().newInstance()
+                        break
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            val client = uvcClient ?: return
+            for (methodName in listOf("setPreviewSurface", "setSurface", "startPreview")) {
+                try {
+                    val m = client.javaClass.methods.firstOrNull {
+                        it.name == methodName && it.parameterCount == 1
+                    }
+                    m?.invoke(client, surface)
+                } catch (_: Throwable) {
+                }
+            }
+            tvStatus.text = "PiBOX UVC preview hook attached: ${device.deviceName}"
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun stopUvcPreviewSafe() {
+        val client = uvcClient ?: return
+        for (methodName in listOf("stopPreview", "close", "release")) {
+            try {
+                val m = client.javaClass.methods.firstOrNull {
+                    it.name == methodName && it.parameterCount == 0
+                }
+                m?.invoke(client)
+            } catch (_: Throwable) {
+            }
+        }
+        uvcClient = null
     }
 
     private fun registerUsbReceiverSafe() {
@@ -223,6 +307,9 @@ class MainActivity : AppCompatActivity() {
             isUsbReady = true
             permissionDialogOpen = false
             tvStatus.text = "PiBOX UVC ready: ${uvcDevice.deviceName}"
+            if (surfaceReady) {
+                tryStartUvcPreview(surfacePreview.holder.surface)
+            }
             refreshGoLiveButton()
         } else if (allowPrompt && !permissionDialogOpen) {
             currentDevice = null
