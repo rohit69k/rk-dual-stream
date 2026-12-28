@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private var isUsbReady = false
     private var isStreaming = false
     private var currentDevice: UsbDevice? = null
+    private var permissionDialogOpen = false
 
     private val actionUsbPermission = "com.rk.dualstream.USB_PERMISSION"
 
@@ -53,23 +54,28 @@ class MainActivity : AppCompatActivity() {
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanAndRequestUsb()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanAndRequestUsb(allowPrompt = true)
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     currentDevice = null
                     isUsbReady = false
+                    permissionDialogOpen = false
                     stopLiveUi()
                     tvStatus.text = "waiting for PiBOX UVC"
                     refreshGoLiveButton()
                 }
                 actionUsbPermission -> {
+                    permissionDialogOpen = false
                     val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                     } else {
                         @Suppress("DEPRECATION")
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
-                    }
+                    } ?: findUvcDevice()
+
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                    if (granted && device != null) {
+                    val hasPermNow = device != null && usbManager.hasPermission(device)
+
+                    if (device != null && (granted || hasPermNow)) {
                         currentDevice = device
                         isUsbReady = true
                         tvStatus.text = "PiBOX UVC ready: ${device.deviceName}"
@@ -131,10 +137,17 @@ class MainActivity : AppCompatActivity() {
             }
 
             registerUsbReceiverSafe()
-            scanAndRequestUsb()
+            scanAndRequestUsb(allowPrompt = true)
             refreshGoLiveButton()
         } catch (e: Exception) {
             Toast.makeText(this, "Init error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::usbManager.isInitialized) {
+            scanAndRequestUsb(allowPrompt = false)
         }
     }
 
@@ -142,7 +155,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-            scanAndRequestUsb()
+            scanAndRequestUsb(allowPrompt = true)
         }
     }
 
@@ -173,12 +186,17 @@ class MainActivity : AppCompatActivity() {
         usbReceiverRegistered = true
     }
 
-    private fun scanAndRequestUsb() {
+    private fun findUvcDevice(): UsbDevice? {
         val devices = usbManager.deviceList.values
-        val uvcDevice = devices.firstOrNull { isLikelyUvc(it) } ?: devices.firstOrNull()
+        return devices.firstOrNull { isLikelyUvc(it) } ?: devices.firstOrNull()
+    }
+
+    private fun scanAndRequestUsb(allowPrompt: Boolean) {
+        val uvcDevice = findUvcDevice()
         if (uvcDevice == null) {
             currentDevice = null
             isUsbReady = false
+            permissionDialogOpen = false
             tvStatus.text = "waiting for PiBOX UVC"
             refreshGoLiveButton()
             return
@@ -186,11 +204,13 @@ class MainActivity : AppCompatActivity() {
         if (usbManager.hasPermission(uvcDevice)) {
             currentDevice = uvcDevice
             isUsbReady = true
+            permissionDialogOpen = false
             tvStatus.text = "PiBOX UVC ready: ${uvcDevice.deviceName}"
             refreshGoLiveButton()
-        } else {
+        } else if (allowPrompt && !permissionDialogOpen) {
             currentDevice = null
             isUsbReady = false
+            permissionDialogOpen = true
             tvStatus.text = "Requesting USB permission..."
             refreshGoLiveButton()
             val permIntent = Intent(actionUsbPermission).setPackage(packageName)
@@ -243,7 +263,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Service Started"
         }
-        scanAndRequestUsb()
+        scanAndRequestUsb(allowPrompt = true)
     }
 
     private fun refreshGoLiveButton() {
